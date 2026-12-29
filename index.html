@@ -1,1 +1,1484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>VOIDSWING</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #07040f; color: #efeaff;
+    font-family: "Trebuchet MS", system-ui, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; }
+  canvas { display: block; }
+  .hidden { display: none !important; }
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  #stats { position: absolute; top: 14px; left: 16px; font-size: 18px; line-height: 1.6; text-shadow: 0 2px 6px #000; }
+  #hearts { color: #ff5d7a; font-size: 26px; letter-spacing: 3px; }
+  #build { position: absolute; top: 14px; right: 16px; text-align: right; font-size: 13px; line-height: 1.6; text-shadow: 0 2px 6px #000; }
+  #msg { position: absolute; top: 20%; width: 100%; text-align: center; font-size: 22px; padding: 0 20px; text-shadow: 0 2px 8px #000; }
+  #prompt { position: absolute; bottom: 24%; width: 100%; text-align: center; font-size: 19px; color: #ffe08a; text-shadow: 0 2px 8px #000; }
+  #dot { position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; background: #fff8; }
+  #dot.grab { background: #7dffb0; box-shadow: 0 0 10px #7dffb0; }
+  #flash { position: absolute; inset: 0; background: #b0002c; opacity: 0; transition: opacity .4s; }
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+    gap: 14px; padding: 24px; overflow: auto; text-align: center; background: #07040fd9; z-index: 5; }
+  h1 { font-size: clamp(40px, 9vw, 84px); letter-spacing: .14em; color: #c9b6ff; text-shadow: 0 0 30px #7c4dff; }
+  h2 { font-size: 28px; color: #ffe08a; }
+  p { max-width: 560px; line-height: 1.55; }
+  button { font: inherit; font-size: 18px; color: #fff; background: #3a2375; border: 2px solid #9d7bff; border-radius: 12px; padding: 12px 30px; cursor: pointer; }
+  button:hover { background: #5434a8; }
+  .choice { width: min(520px, 100%); text-align: left; padding: 12px 18px; }
+  .choice b { display: block; font-size: 19px; }
+  .choice span { font-size: 14px; opacity: .85; }
+  .choice:disabled { opacity: .35; cursor: default; }
+  #touch { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+  #touch div { position: absolute; border-radius: 50%; border: 2px solid #ffffff55; background: #ffffff14; display: flex; align-items: center; justify-content: center; font-size: 17px; pointer-events: auto; }
+  #stick { left: 24px; bottom: 30px; width: 120px; height: 120px; }
+  #knob { width: 52px; height: 52px; background: #ffffff44 !important; pointer-events: none !important; position: static !important; }
+  #tl { right: 118px; bottom: 30px; width: 84px; height: 84px; }
+  #tr { right: 22px; bottom: 84px; width: 84px; height: 84px; }
+  #tu { right: 36px; bottom: 186px; width: 58px; height: 58px; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="hud" class="hidden">
+  <div id="flash"></div>
+  <div id="stats"><div id="hearts"></div><div id="info"></div></div>
+  <div id="build"></div>
+  <div id="msg"></div>
+  <div id="prompt"></div>
+  <div id="dot"></div>
+</div>
 
+<div id="title" class="screen">
+  <h1>VOIDSWING</h1>
+  <p>Forget your legs. <b>Swing with your arms</b>, grab the shards, use the altars, open the gate and go deeper. Don't let them touch you.</p>
+  <p id="howto"></p>
+  <button id="play">Play</button>
+  <button id="vrbtn" class="hidden">Enter VR</button>
+  <p id="best"></p>
+</div>
+
+<div id="panel" class="screen hidden"></div>
+
+<div id="touch" class="hidden">
+  <div id="stick"><div id="knob"></div></div>
+  <div id="tl">L hand</div>
+  <div id="tr">R hand</div>
+  <div id="tu">Use</div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ================= CONFIG: change these to tune the game ================= */
+const CONFIG = {
+  gravity: 14,
+  slapSpeed: 5.2,      // forward speed from one arm push
+  slapJump: 5.9,       // upward speed from one arm push
+  reach: 2.4,          // how far your arms reach (PC / phone)
+  gripTime: 1.8,       // seconds you can hang on a wall
+  startHearts: 3,
+  vrArmScale: 1.25,    // VR: longer arms than real life
+  vrFloorLift: 0.5,    // VR: raises the game floor so you can reach it
+  grinner: true,       // set to false to swap the Grinner for the eye monster
+};
+
+const UPGRADES = [
+  { id:'arms',   name:'Long Arms',     desc:'Reach 20% further', max:3 },
+  { id:'spring', name:'Spring Palms',  desc:'Launch 15% harder', max:3 },
+  { id:'grip',   name:'Iron Grip',     desc:'Hang on walls much longer', max:2 },
+  { id:'heart',  name:'Spare Heart',   desc:'+1 max heart, and heal 1', max:3 },
+  { id:'magnet', name:'Shard Magnet',  desc:'Pull in shards from further away', max:2 },
+  { id:'sky',    name:'Sky Slap',      desc:'+1 arm push in mid-air', max:2 },
+  { id:'moon',   name:'Moon Bones',    desc:'Fall more slowly', max:2 },
+  { id:'thump',  name:'Heavy Hand',    desc:'Slapped monsters stay stunned longer', max:2 },
+  { id:'sense',  name:'Shard Sense',   desc:'See shards through walls', max:1 },
+  { id:'shell',  name:'Shell',         desc:'Blocks one hit on every floor', max:1 },
+  { id:'cold',   name:'Cold Void',     desc:'Monsters move 12% slower', max:3 },
+  { id:'vine',   name:'Safety Vine',   desc:'Your first fall on each floor is free', max:1 },
+];
+const CURSES = [
+  { id:'lead',    name:'Lead Bones',     desc:'you fall faster', max:2 },
+  { id:'fog',     name:'Thick Void',     desc:'you see less far', max:2 },
+  { id:'hungry',  name:'Starving Dark',  desc:'monsters are faster', max:2 },
+  { id:'butter',  name:'Butter Fingers', desc:'your grip lasts half as long', max:1 },
+  { id:'crack',   name:'Cracked Heart',  desc:'-1 max heart', max:2 },
+  { id:'company', name:'Company',        desc:'an extra Grinner hunts you', max:2 },
+];
+const ALTARS = {
+  gift:   { name:'Gift Altar',   color:0xffcf4d, text:'Pick one gift.' },
+  pact:   { name:'Pact Altar',   color:0xff3d5e, text:'Two gifts, one curse.' },
+  shop:   { name:'Trade Altar',  color:0x3dc8ff, text:'Spend spare shards.' },
+  chance: { name:'Chance Altar', color:0xc45bff, text:'Touch it and see.' },
+};
+const THEMES = [
+  { name:'The Shallows',   sky:0x0b0720, block:0x5b4a8a, edge:0xa98bff },
+  { name:'Moss Hollow',    sky:0x04140f, block:0x3f7a58, edge:0x8dffb5 },
+  { name:'Rust Works',     sky:0x180a05, block:0x8a5236, edge:0xffaa66 },
+  { name:'Frozen Nothing', sky:0x06121f, block:0x5d83a8, edge:0xcdefff },
+  { name:'The Red Below',  sky:0x1a0309, block:0x7a2f45, edge:0xff6f8f },
+];
+
+/* ================= helpers ================= */
+const $ = id => document.getElementById(id);
+const V = (x=0,y=0,z=0) => new THREE.Vector3(x,y,z);
+const UP = V(0,1,0), DOWN = V(0,-1,0);
+const DEBUG = new URLSearchParams(location.search).has('debug');
+const isTouch = matchMedia('(pointer: coarse)').matches;
+const rnd = (a,b) => a + Math.random()*(b-a);
+const pickSome = (arr,n) => [...arr].sort(() => Math.random()-.5).slice(0,n);
+function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } }
+
+/* ================= scene ================= */
+const renderer = new THREE.WebGLRenderer({ antialias:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.6));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x07040f);
+scene.fog = new THREE.FogExp2(0x07040f, .028);
+const camera = new THREE.PerspectiveCamera(78, innerWidth/innerHeight, .05, 500);
+camera.rotation.order = 'YXZ';
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+scene.add(new THREE.HemisphereLight(0xb9aaff, 0x221030, 1.7));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(4,10,3);
+scene.add(sun);
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth/innerHeight;
+  camera.updateProjectionMatrix();
+  if (!renderer.xr.isPresenting) renderer.setSize(innerWidth, innerHeight);
+});
+
+const stars = (() => {
+  const p = [];
+  for (let i=0; i<1400; i++) {
+    const v = V(rnd(-1,1), rnd(-1,1), rnd(-1,1)).normalize().multiplyScalar(rnd(160,300));
+    p.push(v.x, v.y, v.z);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  const s = new THREE.Points(g, new THREE.PointsMaterial({ color:0xcfc4ff, size:1.3, sizeAttenuation:false, fog:false }));
+  scene.add(s);
+  return s;
+})();
+
+const stoneTex = (() => {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = '#c4c4c4'; x.fillRect(0,0,128,128);
+  for (let i=0; i<900; i++) {
+    const s = 150 + Math.random()*100|0;
+    x.fillStyle = `rgb(${s},${s},${s})`;
+    x.fillRect(Math.random()*128, Math.random()*128, rnd(2,7), rnd(2,7));
+  }
+  x.strokeStyle = '#666'; x.lineWidth = 4; x.strokeRect(0,0,128,128);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+})();
+
+function labelSprite(title, sub, w=1.1) {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 200;
+  const x = c.getContext('2d');
+  x.fillStyle = '#0c0718e6'; x.fillRect(0,0,512,200);
+  x.textAlign = 'center';
+  x.fillStyle = '#ffe08a'; x.font = 'bold 46px sans-serif'; x.fillText(title, 256, 62, 490);
+  x.fillStyle = '#fff'; x.font = '30px sans-serif';
+  const words = (sub||'').split(' '); let line = '', y = 112;
+  for (const word of words) {
+    if (x.measureText(line + word).width > 470) { x.fillText(line, 256, y); line = ''; y += 36; }
+    line += word + ' ';
+  }
+  x.fillText(line, 256, y);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map:t, depthTest:false, fog:false }));
+  s.scale.set(w, w*200/512, 1);
+  s.renderOrder = 20;
+  return s;
+}
+
+/* ================= sound (all generated, no files) ================= */
+let AC = null, master = null;
+function initAudio() {
+  if (AC) { AC.resume(); return; }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  AC = new Ctx();
+  master = AC.createGain(); master.gain.value = .55; master.connect(AC.destination);
+  const lp = AC.createBiquadFilter(); lp.frequency.value = 240; lp.connect(master);
+  for (const f of [55, 55.7, 82.6]) {
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = 'sawtooth'; o.frequency.value = f; g.gain.value = .05;
+    o.connect(g).connect(lp); o.start();
+  }
+}
+function tone(freq, dur, type='sine', vol=.2, endFreq=freq, delay=0, pan=0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20,endFreq), t+dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(.001, t+dur);
+  let out = g;
+  if (pan && AC.createStereoPanner) { out = AC.createStereoPanner(); out.pan.value = pan; g.connect(out); }
+  o.connect(g); out.connect(master);
+  o.start(t); o.stop(t+dur);
+}
+const sfx = {
+  slap:  () => { tone(190,.11,'triangle',.35,60); tone(900,.03,'square',.05,200); },
+  grip:  () => tone(140,.09,'square',.12,90),
+  whiff: () => tone(300,.12,'sine',.05,120),
+  shard: () => { tone(880,.18,'sine',.2,880); tone(1320,.3,'sine',.16,1320,.07); },
+  hurt:  () => tone(220,.5,'sawtooth',.35,45),
+  stun:  () => { tone(500,.1,'square',.18,900); tone(900,.14,'square',.12,300,.08); },
+  altar: () => [262,330,392,523].forEach((f,i) => tone(f,.6,'triangle',.14,f,i*.07)),
+  gate:  () => [196,294,392,587,784].forEach((f,i) => tone(f,.8,'sine',.14,f,i*.09)),
+  zap:   () => tone(1200,.25,'sawtooth',.18,100),
+  warn:  () => tone(400,.6,'square',.07,900),
+};
+
+/* ================= game state ================= */
+const S = { mode:'title', floor:1, hearts:3, shards:0, need:0, spare:0, up:{}, curse:{}, invuln:0, grace:0, shell:false, vine:false, time:0 };
+const P = { pos:V(), vel:V(), yaw:0, pitch:0, onGround:false, air:0, safe:V(), coyote:0 };
+const lv = id => S.up[id] || 0;
+const cv = id => S.curse[id] || 0;
+const stat = {
+  reach:    () => CONFIG.reach * (1 + .2*lv('arms')),
+  power:    () => 1 + .15*lv('spring'),
+  gravity:  () => CONFIG.gravity * (1 - .18*lv('moon')) * (1 + .2*cv('lead')),
+  grip:     () => CONFIG.gripTime * (1 + lv('grip')) * (cv('butter') ? .5 : 1),
+  enemy:    () => (1 - .12*lv('cold')) * (1 + .15*cv('hungry')) * Math.min(1.6, 1 + .05*(S.floor-1)),
+  stun:     () => 2.5 + 1.5*lv('thump'),
+  magnet:   () => 1.1 + 1.8*lv('magnet'),
+  maxHearts:() => Math.max(1, CONFIG.startHearts + lv('heart') - cv('crack')),
+  fog:      () => .022 + .016*cv('fog'),
+};
+
+/* ================= level ================= */
+const level = new THREE.Group();
+scene.add(level);
+let boxes = [], plats = [], shards = [], altars = [], enemies = [], portal = null, minY = 0, theme = THEMES[0];
+
+function addBox(cx, cy, cz, sx, sy, sz, tint=1) {
+  const geo = new THREE.BoxGeometry(sx, sy, sz);
+  const uv = geo.attributes.uv;
+  const dims = [[sz,sy],[sz,sy],[sx,sz],[sx,sz],[sx,sy],[sx,sy]];
+  for (let f=0; f<6; f++) for (let i=0; i<4; i++) {
+    const k = f*4+i;
+    uv.setXY(k, uv.getX(k)*dims[f][0]/1.5, uv.getY(k)*dims[f][1]/1.5);
+  }
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map:stoneTex, color:new THREE.Color(theme.block).multiplyScalar(tint) }));
+  mesh.position.set(cx,cy,cz);
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color:theme.edge }));
+  mesh.add(edges);
+  level.add(mesh);
+  const b = { min:V(cx-sx/2, cy-sy/2, cz-sz/2), max:V(cx+sx/2, cy+sy/2, cz+sz/2) };
+  boxes.push(b);
+  return b;
+}
+
+function addPlatform(x, top, z, w, d) {
+  const box = addBox(x, top-.5, z, w, 1, d);
+  const p = { x, z, top, w, d, box, taken:false };
+  plats.push(p);
+  return p;
+}
+
+function disposeTree(obj) {
+  obj.traverse(o => {
+    o.geometry?.dispose();
+    const m = o.material;
+    if (m) { if (m.map && m.map !== stoneTex) m.map.dispose(); m.dispose(); }
+  });
+}
+
+function buildFloor() {
+  closePanel();
+  vrClearOrbs();
+  disposeTree(level);
+  level.clear();
+  boxes = []; plats = []; shards = []; altars = []; enemies = [];
+  theme = THEMES[(S.floor-1) % THEMES.length];
+  scene.background.set(theme.sky);
+  scene.fog.color.set(theme.sky);
+  scene.fog.density = stat.fog();
+
+  // platforms: a winding path, every gap jumpable
+  addPlatform(0, 0, 0, 10, 10);
+  let heading = rnd(0, Math.PI*2);
+  const startHeading = heading;
+  const count = Math.min(10 + S.floor*2, 26);
+  for (let i=1; i<=count; i++) {
+    const prev = plats[plats.length-1];
+    let placed = false;
+    for (let t=0; t<80 && !placed; t++) {
+      const a = heading + rnd(-.9,.9) * (1 + t/20);
+      const w = rnd(3.2,6.5), d = rnd(3.2,6.5);
+      const gap = rnd(1.1, 2.3) + Math.min(.5, S.floor*.07);
+      const dx = Math.cos(a), dz = Math.sin(a);
+      const exit = (hw,hd) => Math.min(hw/Math.max(1e-4,Math.abs(dx)), hd/Math.max(1e-4,Math.abs(dz)));
+      const dist = exit(prev.w/2, prev.d/2) + gap + exit(w/2, d/2);
+      const x = prev.x + dx*dist, z = prev.z + dz*dist;
+      const clash = plats.some(p => Math.abs(p.x-x) < (p.w+w)/2+.8 && Math.abs(p.z-z) < (p.d+d)/2+.8);
+      if (clash) continue;
+      addPlatform(x, prev.top + rnd(-.9,.9), z, w, d);
+      heading = a; placed = true;
+    }
+    if (!placed) break;
+  }
+  minY = Math.min(...plats.map(p => p.top));
+
+  // practice wall on the start platform, plus pillars to climb and hide behind
+  const bx = -Math.cos(startHeading), bz = -Math.sin(startHeading);
+  if (Math.abs(bx) > Math.abs(bz)) addBox(Math.sign(bx)*4.4, 1.4, 0, .8, 2.8, 4.5, 1.15);
+  else addBox(0, 1.4, Math.sign(bz)*4.4, 4.5, 2.8, .8, 1.15);
+  for (const p of plats.slice(1,-1)) {
+    if (p.w > 4.4 && p.d > 4.4 && Math.random() < .65) {
+      const h = rnd(2, 3.6);
+      addBox(p.x + rnd(-.6,.6), p.top + h/2, p.z + rnd(-.6,.6), rnd(.8,1.3), h, rnd(.8,1.3), 1.2);
+    }
+  }
+
+  // altars
+  const last = plats.length-1;
+  const giftIdx = S.floor === 1 ? 0 : Math.max(1, Math.floor(last*.3));
+  const otherIdx = Math.max(1, Math.floor(last*.65));
+  addAltar('gift', plats[giftIdx], giftIdx === 0);
+  const other = S.floor === 1 ? 'chance' : ['pact','shop','chance'][Math.random()*3|0];
+  addAltar(other, plats[otherIdx]);
+
+  addPortal(plats[last]);
+
+  // shards
+  const total = Math.min(6 + S.floor, 14);
+  S.shards = 0;
+  S.need = Math.ceil(total*.6);
+  const pool = plats.slice(1,-1);   // never on the gate platform
+  for (let i=0; i<total; i++) {
+    const p = i < pool.length ? pool.splice(Math.random()*pool.length|0, 1)[0] : plats[1 + (Math.random()*(last-1)|0)];
+    const pos = V(p.x + rnd(-p.w/3, p.w/3), p.top + .9, p.z + rnd(-p.d/3, p.d/3));
+    for (const b of boxes) if (inside(pos, b, .3)) pos.y = b.max.y + .7;
+    addShard(pos);
+  }
+
+  // monsters: one new kind per floor, then more of them
+  const far = i => plats[Math.max(2, Math.min(last, Math.floor(last*i)))];
+  const spawn = (type, p, h) => addEnemy(type, V(p.x, p.top+h, p.z));
+  spawn('grinner', far(1), .8);
+  if (S.floor >= 2) spawn('gazer', far(.7), 2);
+  if (S.floor >= 3) spawn('lancer', far(.55), 4.5);
+  if (S.floor >= 4) spawn('rammer', far(.85), 3);
+  if (S.floor >= 5) spawn('grinner', far(.5), .8);
+  if (S.floor >= 6) spawn('lancer', far(.9), 5);
+  if (S.floor >= 7) spawn('gazer', far(.4), 2);
+  for (let i=0; i<cv('company'); i++) spawn('grinner', far(.8 - .2*i), 1.5);
+
+  P.pos.set(0, .05, 0);
+  P.vel.set(0,0,0);
+  P.safe.copy(P.pos);
+  P.yaw = Math.atan2(-Math.cos(startHeading), -Math.sin(startHeading));
+  P.pitch = 0;
+  hands.forEach(h => { h.gripping = false; });
+  vrHands.forEach(h => { h.planted = false; h.ready = false; });
+  S.invuln = 0;
+  S.grace = 5;
+  S.shell = lv('shell') > 0;
+  S.vine = lv('vine') > 0;
+  say(`Floor ${S.floor}: ${theme.name}. Collect ${S.need} shards to open the gate.`, 4.5);
+}
+
+function inside(p, b, m=0) {
+  return p.x > b.min.x-m && p.x < b.max.x+m && p.y > b.min.y-m && p.y < b.max.y+m && p.z > b.min.z-m && p.z < b.max.z+m;
+}
+
+function addShard(pos) {
+  const m = new THREE.Mesh(new THREE.OctahedronGeometry(.24), new THREE.MeshBasicMaterial({ color:0x7df9ff }));
+  m.position.copy(pos);
+  const halo = new THREE.Mesh(new THREE.OctahedronGeometry(.4), new THREE.MeshBasicMaterial({ color:0x7df9ff, transparent:true, opacity:.22, depthWrite:false }));
+  m.add(halo);
+  if (lv('sense')) senseShard(m);
+  level.add(m);
+  shards.push({ mesh:m, base:pos.y });
+}
+function senseShard(m) {
+  m.traverse(o => { if (o.material) { o.material.depthTest = false; o.material.fog = false; o.renderOrder = 5; } });
+}
+
+function addAltar(type, p, onStart) {
+  const info = ALTARS[type];
+  const g = new THREE.Group();
+  let x = p.x, z = p.z;
+  if (onStart) { x += 2.6; z += 2.6; }
+  else if (boxes.some(b => inside(V(x, p.top+.5, z), b, .7))) { x += p.w*.3; z += p.d*.3; }
+  g.position.set(x, p.top, z);
+  const stone = new THREE.MeshLambertMaterial({ color:0x2a2238 });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(.55,.75,.35,8), stone); base.position.y = .17;
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(.28,.34,.6,8), stone); post.position.y = .65;
+  const gem = new THREE.Mesh(new THREE.IcosahedronGeometry(.28), new THREE.MeshBasicMaterial({ color:info.color })); gem.position.y = 1.35;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(.95,.04,8,40), new THREE.MeshBasicMaterial({ color:info.color }));
+  ring.rotation.x = Math.PI/2; ring.position.y = .03;
+  const light = new THREE.PointLight(info.color, 12, 8); light.position.y = 1.6;
+  const label = labelSprite(info.name, info.text, 1.3); label.position.y = 2.2;
+  label.material.depthTest = true;
+  g.add(base, post, gem, ring, light, label);
+  level.add(g);
+  altars.push({ type, group:g, gem, label, pos:g.position, options:null, done:false });
+}
+
+function addPortal(p) {
+  const g = new THREE.Group();
+  g.position.set(p.x, p.top+1.4, p.z);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05,.13,12,48), new THREE.MeshBasicMaterial({ color:0x555066 }));
+  const disc = new THREE.Mesh(new THREE.CircleGeometry(.95,40), new THREE.MeshBasicMaterial({ color:0x8affc1, transparent:true, opacity:0, side:THREE.DoubleSide, depthWrite:false }));
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(.07,.07,60,6), new THREE.MeshBasicMaterial({ color:0x555066, transparent:true, opacity:.45, fog:false }));
+  beam.position.y = 31;
+  g.add(ring, disc, beam);
+  level.add(g);
+  portal = { group:g, ring, disc, beam, open:false };
+}
+
+/* ================= monsters ================= */
+const mat = c => new THREE.MeshLambertMaterial({ color:c });
+const glow = c => new THREE.MeshBasicMaterial({ color:c });
+function part(geo, material, x=0, y=0, z=0, parent) {
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(x,y,z);
+  parent?.add(m);
+  return m;
+}
+
+// Each builder returns a group that faces +Z
+const monsterBuilders = {
+  // Grinner: white legless monkey, no eyes, long mouth, sharp teeth, 3 claws per hand
+  grinner() {
+    const g = new THREE.Group(), fur = mat(0xe8e4da), claw = mat(0x2a2630);
+    part(new THREE.SphereGeometry(.42,16,12), fur, 0,0,0, g).scale.set(1,1.15,.8);
+    part(new THREE.SphereGeometry(.34,16,12), fur, 0,.55,.12, g);
+    part(new THREE.SphereGeometry(.13,8,8), fur, -.32,.6,.1, g);
+    part(new THREE.SphereGeometry(.13,8,8), fur, .32,.6,.1, g);
+    part(new THREE.SphereGeometry(.22,16,8), glow(0x14020a), 0,.46,.38, g).scale.set(1.35,.55,.4);
+    for (let i=-3; i<=3; i++) {
+      part(new THREE.ConeGeometry(.028,.1,5), mat(0xfff6c8), i*.07,.53,.45, g).rotation.x = Math.PI;
+      part(new THREE.ConeGeometry(.024,.08,5), mat(0xfff6c8), i*.065+.03,.39,.45, g);
+    }
+    const arms = [-1,1].map(s => {
+      const a = new THREE.Group();
+      a.position.set(s*.4,.2,0);
+      a.rotation.z = s*.35;
+      part(new THREE.CylinderGeometry(.11,.09,.95,8), fur, 0,-.45,0, a);
+      part(new THREE.SphereGeometry(.14,8,8), fur, 0,-.95,0, a);
+      for (let c=-1; c<=1; c++) part(new THREE.ConeGeometry(.035,.24,5), claw, c*.08,-1.05,.14, a).rotation.x = Math.PI/2 + .5;
+      g.add(a);
+      return a;
+    });
+    g.userData.arms = arms;
+    return g;
+  },
+  // Gazer: only moves while you are not looking at it
+  gazer() {
+    const g = new THREE.Group();
+    part(new THREE.SphereGeometry(.45,20,16), mat(0xf2e9ff), 0,0,0, g);
+    part(new THREE.SphereGeometry(.22,16,12), glow(0x8a2bff), 0,0,.3, g);
+    part(new THREE.SphereGeometry(.1,10,10), glow(0x000000), 0,0,.5, g);
+    part(new THREE.TorusGeometry(.66,.04,8,36), glow(0xc69bff), 0,0,0, g);
+    return g;
+  },
+  // Lancer: charges a beam. Get behind a wall or move at the last moment
+  lancer() {
+    const g = new THREE.Group();
+    part(new THREE.OctahedronGeometry(.6), mat(0x241a33), 0,0,0, g).scale.y = 1.5;
+    part(new THREE.SphereGeometry(.2,12,10), glow(0xff2e55), 0,0,.42, g);
+    return g;
+  },
+  // Rammer: shakes, then charges in a straight line
+  rammer() {
+    const g = new THREE.Group();
+    part(new THREE.IcosahedronGeometry(.55), mat(0xd96a1c), 0,0,0, g);
+    for (const d of [V(1,0,0),V(-1,0,0),V(0,1,0),V(0,-1,0),V(0,0,-1),V(.6,.6,.5),V(-.6,.6,.5)]) {
+      d.normalize();
+      const c = part(new THREE.ConeGeometry(.13,.5,6), mat(0x3b1808), d.x*.65, d.y*.65, d.z*.65, g);
+      c.quaternion.setFromUnitVectors(UP, d);
+    }
+    part(new THREE.SphereGeometry(.12,8,8), glow(0xfff05a), -.18,.1,.5, g);
+    part(new THREE.SphereGeometry(.12,8,8), glow(0xfff05a), .18,.1,.5, g);
+    return g;
+  },
+};
+
+function addEnemy(type, pos) {
+  if (type === 'grinner' && !CONFIG.grinner) type = 'gazer';
+  const mesh = monsterBuilders[type]();
+  mesh.position.copy(pos);
+  level.add(mesh);
+  const e = { type, mesh, pos:mesh.position, stun:0, t:rnd(0,3), state:'idle', dir:V(), aim:V() };
+  if (type === 'lancer') {
+    const geo = new THREE.CylinderGeometry(1,1,1,6);
+    geo.translate(0,.5,0);
+    e.beam = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color:0xff2e55, transparent:true, opacity:.6, depthWrite:false }));
+    e.beam.visible = false;
+    level.add(e.beam);
+  }
+  enemies.push(e);
+  return e;
+}
+
+function stunEnemy(e) {
+  if (e.stun > 0) return false;
+  e.stun = stat.stun();
+  e.state = 'idle'; e.t = 0;
+  if (e.beam) e.beam.visible = false;
+  sfx.stun();
+  say('Tagged it!', 1);
+  return true;
+}
+
+const tmp = V(), tmp2 = V();
+function updateEnemies(dt, eye, look, chest) {
+  let nearest = 99;
+  for (const e of enemies) {
+    const dist = e.pos.distanceTo(chest);
+    nearest = Math.min(nearest, e.stun > 0 ? 99 : dist);
+    const face = () => e.mesh.lookAt(chest);
+    if (S.grace > 0) { face(); continue; }
+    if (e.stun > 0) {
+      e.stun -= dt;
+      e.mesh.rotation.z += dt*9;
+      if (e.stun <= 0) e.mesh.rotation.z = 0;
+      continue;
+    }
+    const toPlayer = tmp.copy(chest).sub(e.pos).normalize();
+    const speed = stat.enemy();
+    e.t += dt;
+    if (e.type === 'grinner') {
+      face();
+      e.pos.addScaledVector(toPlayer, 2.1*speed*dt);
+      e.pos.y += Math.sin(e.t*9)*.9*dt;
+      e.mesh.userData.arms.forEach((a,i) => a.rotation.x = Math.sin(e.t*9 + i*Math.PI)*.9);
+      if (e.t > 3.5) {
+        e.t = 0;
+        if (dist < 18) tone(90, .5, 'sawtooth', Math.min(.3, 2/dist), 55, 0, panOf(e.pos, eye, look));
+      }
+    } else if (e.type === 'gazer') {
+      face();
+      const toIt = tmp2.copy(e.pos).sub(eye);
+      const d = toIt.length();
+      toIt.normalize();
+      const blocker = raycast(eye, toIt, d);
+      const watched = toIt.dot(look) > .7 && !blocker;
+      if (!watched) e.pos.addScaledVector(toPlayer, 4.2*speed*dt);
+    } else if (e.type === 'lancer') {
+      const wait = 3.2/speed, aimTime = 1.6;
+      if (e.state !== 'fire') face();
+      e.pos.y += Math.sin(S.time*2)*.3*dt;
+      if (e.state === 'idle') {
+        if (e.t > wait && dist < 28) { e.state = 'aim'; e.t = 0; sfx.warn(); }
+        else if (dist > 20) e.pos.addScaledVector(toPlayer, 1.5*speed*dt);
+      } else if (e.state === 'aim') {
+        if (e.t < aimTime - .45) e.aim.copy(toPlayer);
+        showBeam(e, e.t < aimTime-.45 ? .02 : .05);
+        if (e.t > aimTime) {
+          e.state = 'fire'; e.t = 0; sfx.zap();
+          const len = showBeam(e, .18);
+          const along = THREE.MathUtils.clamp(tmp2.copy(chest).sub(e.pos).dot(e.aim), 0, len);
+          if (tmp2.copy(e.pos).addScaledVector(e.aim, along).distanceTo(chest) < .7) hurt(e.pos);
+        }
+      } else if (e.t > .25) {
+        e.state = 'idle'; e.t = 0; e.beam.visible = false;
+      }
+    } else if (e.type === 'rammer') {
+      if (e.state === 'idle') {
+        face();
+        e.pos.addScaledVector(toPlayer, (dist > 9 ? 2.4 : .6)*speed*dt);
+        if (e.t > 2.2 && dist < 14) { e.state = 'wind'; e.t = 0; sfx.warn(); }
+      } else if (e.state === 'wind') {
+        face();
+        e.pos.x += rnd(-1,1)*dt; e.pos.z += rnd(-1,1)*dt;
+        if (e.t > .9) { e.state = 'charge'; e.t = 0; e.dir.copy(toPlayer); }
+      } else {
+        e.pos.addScaledVector(e.dir, 11*speed*dt);
+        e.mesh.rotation.z += dt*14;
+        if (e.t > 1.1) { e.state = 'idle'; e.t = 0; }
+      }
+    }
+    if (e.pos.distanceTo(chest) < (e.type === 'rammer' ? 1.05 : .85)) hurt(e.pos);
+  }
+  return nearest;
+}
+
+function showBeam(e, radius) {
+  const hit = raycast(e.pos, e.aim, 45);
+  const len = hit ? hit.t : 45;
+  e.beam.visible = true;
+  e.beam.position.copy(e.pos);
+  e.beam.quaternion.setFromUnitVectors(UP, e.aim);
+  e.beam.scale.set(radius, len, radius);
+  return len;
+}
+
+function panOf(p, eye, look) {
+  const to = V().copy(p).sub(eye).setY(0).normalize();
+  const right = V().crossVectors(look, UP).normalize();
+  return THREE.MathUtils.clamp(to.dot(right), -1, 1);
+}
+
+/* ================= physics ================= */
+const HALF = .32, HEIGHT = 1.2;
+const bodyOffset = V();   // VR: where your head is compared with the play-space centre
+
+function bodyHit() {
+  const x = P.pos.x + bodyOffset.x, z = P.pos.z + bodyOffset.z, y = P.pos.y;
+  for (const b of boxes)
+    if (x+HALF > b.min.x && x-HALF < b.max.x && y+HEIGHT > b.min.y && y < b.max.y && z+HALF > b.min.z && z-HALF < b.max.z) return b;
+  return null;
+}
+
+function moveBody(delta) {
+  const steps = Math.max(1, Math.ceil(delta.length()/.15));
+  const s = V().copy(delta).divideScalar(steps);
+  for (let i=0; i<steps; i++) {
+    for (const a of ['x','z','y']) {
+      if (!s[a]) continue;
+      P.pos[a] += s[a];
+      let b, guard = 0;
+      while ((b = bodyHit()) && guard++ < 4) {
+        if (a === 'y') {
+          if (s.y > 0) P.pos.y = b.min.y - HEIGHT - .001;
+          else { P.pos.y = b.max.y + .001; P.onGround = true; }
+        } else {
+          P.pos[a] = s[a] > 0 ? b.min[a] - HALF - bodyOffset[a] - .001 : b.max[a] + HALF - bodyOffset[a] + .001;
+        }
+        P.vel[a] = 0;
+      }
+    }
+  }
+}
+
+function raycast(o, d, maxT) {
+  let best = null;
+  for (const b of boxes) {
+    let t0 = 0, t1 = maxT, axis = null, sign = 0, miss = false;
+    for (const a of ['x','y','z']) {
+      if (Math.abs(d[a]) < 1e-8) { if (o[a] < b.min[a] || o[a] > b.max[a]) { miss = true; break; } continue; }
+      let near = (b.min[a]-o[a])/d[a], far = (b.max[a]-o[a])/d[a], s = -1;
+      if (near > far) { [near,far] = [far,near]; s = 1; }
+      if (near > t0) { t0 = near; axis = a; sign = s; }
+      if (far < t1) t1 = far;
+      if (t0 > t1) { miss = true; break; }
+    }
+    if (miss || !axis) continue;
+    if (!best || t0 < best.t) {
+      const normal = V(); normal[axis] = sign;
+      best = { t:t0, point:V().copy(o).addScaledVector(d, t0), normal, box:b };
+    }
+  }
+  return best;
+}
+
+/* ================= PC / phone arms ================= */
+const hands = [0,1].map(i => ({ side:i ? 1 : -1, gripping:false, swing:0, gripLeft:0, anchor:V(), box:null, cool:0 }));
+const keys = {};
+let joy = { x:0, y:0 };
+let lastSide = null, lastSlap = -9, combo = 0;
+
+function handModel(color) {
+  const g = new THREE.Group(), skin = mat(color);
+  part(new THREE.SphereGeometry(.085,12,10), skin, 0,0,0, g).scale.set(1,.7,1.15);
+  for (let f=-1.5; f<=1.5; f++) part(new THREE.CapsuleGeometry(.021,.08,4,6), skin, f*.043,0,-.12, g).rotation.x = Math.PI/2;
+  part(new THREE.CapsuleGeometry(.024,.06,4,6), skin, .1,0,-.02, g).rotation.z = 1;
+  return g;
+}
+
+const viewArms = hands.map(h => {
+  const g = handModel(0x7b5cc4);
+  if (h.side > 0) g.scale.x = -1;
+  const arm = part(new THREE.CylinderGeometry(.055,.075,.7,8), mat(0x4d3585), 0,-.02,.4, g);
+  arm.rotation.x = Math.PI/2;
+  camera.add(g);
+  g.visible = false;
+  return g;
+});
+
+const lookDir = () => V(0,0,-1).applyEuler(new THREE.Euler(P.pitch, P.yaw, 0, 'YXZ'));
+const eyePos = () => V(P.pos.x, P.pos.y + HEIGHT - .05, P.pos.z);
+
+function wishDir() {
+  const iz = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) - joy.y;
+  const ix = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + joy.x;
+  const fwd = V(-Math.sin(P.yaw), 0, -Math.cos(P.yaw));
+  const right = V(-fwd.z, 0, fwd.x);
+  const w = V().addScaledVector(fwd, iz).addScaledVector(right, ix);
+  if (w.lengthSq() > 1) w.normalize();
+  return { w, fwd, ix, iz };
+}
+
+function pressHand(i) {
+  if (S.mode !== 'play' || renderer.xr.isPresenting) return;
+  const h = hands[i];
+  if (h.cool > 0) return;
+  h.cool = .22; h.swing = .25;
+  const eye = eyePos(), look = lookDir(), reach = stat.reach();
+
+  for (const e of enemies) {
+    const to = V().copy(e.pos).sub(eye), d = to.length();
+    to.normalize();
+    if (d < reach+.6 && to.dot(look) > .78 && !raycast(eye, to, d) && stunEnemy(e)) return;
+  }
+
+  const hit = raycast(eye, look, reach);
+  if (hit && Math.abs(hit.normal.y) < .5) {          // a wall or ledge: grab it
+    hands[1-i].gripping = false;
+    h.gripping = true;
+    h.anchor.copy(hit.point);
+    h.box = hit.box;
+    h.gripLeft = stat.grip();
+    P.vel.set(0,0,0);
+    sfx.grip();
+    return;
+  }
+  const nearGround = P.onGround || P.coyote > 0 || (P.vel.y <= 0 && raycast(V(P.pos.x, P.pos.y+.1, P.pos.z), DOWN, .6*(1+.2*lv('arms'))));
+  if (nearGround) launch(i);
+  else if (P.air > 0) { P.air--; launch(i); }
+  else sfx.whiff();
+}
+
+function launch(i) {
+  const alternated = lastSide !== null && lastSide !== i && S.time - lastSlap < 1.4;
+  combo = alternated ? Math.min(combo+1, 4) : 0;
+  lastSide = i; lastSlap = S.time;
+  const { w, fwd } = wishDir();
+  const dir = w.lengthSq() > .04 ? w.normalize() : fwd;
+  const speed = (CONFIG.slapSpeed + combo*.55) * stat.power();
+  P.vel.set(dir.x*speed, CONFIG.slapJump*Math.sqrt(stat.power()) + combo*.1, dir.z*speed);
+  P.onGround = false; P.coyote = 0;
+  sfx.slap();
+}
+
+function releaseHand(i) {
+  const h = hands[i];
+  if (!h.gripping) return;
+  h.gripping = false;
+  const look = lookDir();
+  P.vel.copy(look).multiplyScalar(5.5*stat.power());
+  P.vel.y = Math.max(P.vel.y, 0) + 4.2;
+  sfx.slap();
+}
+
+function updateDesktop(dt) {
+  bodyOffset.set(0,0,0);
+  const turn = (keys.ArrowLeft ? 1 : 0) - (keys.ArrowRight ? 1 : 0);
+  P.yaw += turn*2.4*dt;
+  const { w, ix, iz } = wishDir();
+  hands.forEach(h => { h.cool -= dt; h.swing = Math.max(0, h.swing-dt); });
+  const held = hands.find(h => h.gripping);
+  const wasGround = P.onGround;
+  P.onGround = false;
+  if (held) {
+    held.gripLeft -= dt;
+    P.air = lv('sky');
+    const fwd = V(-Math.sin(P.yaw), 0, -Math.cos(P.yaw)), right = V(-fwd.z, 0, fwd.x);
+    P.vel.set(right.x*ix*1.4, iz*2.4, right.z*ix*1.4);
+    const pull = V(held.anchor.x-P.pos.x, 0, held.anchor.z-P.pos.z);
+    if (pull.length() > HALF+.2) P.vel.add(pull.setLength(4.5));   // drag yourself in to the wall
+    moveBody(V().copy(P.vel).multiplyScalar(dt));
+    const b = held.box;
+    if (iz > 0 && P.pos.y > b.max.y - .45) {          // pull yourself over the top
+      held.gripping = false;
+      P.vel.set(fwd.x*3, 4.6, fwd.z*3);
+    } else if (held.gripLeft <= 0) {
+      held.gripping = false;
+      say('Your grip slipped', 1);
+    }
+  } else {
+    const hs = Math.hypot(P.vel.x, P.vel.z);
+    if (wasGround) {
+      if (hs > 2.3) { const k = Math.exp(-2.6*dt); P.vel.x *= k; P.vel.z *= k; }
+      else { const k = 1-Math.exp(-9*dt); P.vel.x += (w.x*2.2 - P.vel.x)*k; P.vel.z += (w.z*2.2 - P.vel.z)*k; }
+    } else if (hs < 5) { P.vel.x += w.x*5*dt; P.vel.z += w.z*5*dt; }
+    P.vel.y = Math.max(-25, P.vel.y - stat.gravity()*dt);
+    moveBody(V().copy(P.vel).multiplyScalar(dt));
+  }
+  if (P.onGround) { P.air = lv('sky'); P.coyote = .14; }
+  else P.coyote -= dt;
+
+  rig.position.copy(P.pos);
+  rig.rotation.set(0,0,0);
+  camera.position.set(0, HEIGHT-.05, 0);
+  camera.rotation.set(P.pitch, P.yaw, 0);
+  camera.updateMatrixWorld(true);
+
+  hands.forEach((h,i) => {
+    const arm = viewArms[i];
+    arm.visible = true;
+    const rest = V(h.side*.36, -.32 + Math.sin(S.time*2 + i*2)*.008, -.6);
+    let target = rest;
+    if (h.gripping) {
+      target = camera.worldToLocal(h.anchor.clone());
+      if (target.length() > 1.3) target.setLength(1.3);
+    } else if (h.swing > 0) {
+      const k = Math.sin((1 - h.swing/.25)*Math.PI);
+      target = rest.lerp(V(h.side*.2, -.55, -1.05), k);
+    }
+    arm.position.lerp(target, 1-Math.exp(-25*dt));
+    arm.rotation.set(h.swing > 0 ? -.6 : -.1, h.side*.12, 0);
+  });
+
+  const look = lookDir();
+  const aim = raycast(eyePos(), look, stat.reach());
+  $('dot').classList.toggle('grab', !!aim && Math.abs(aim.normal.y) < .5);
+}
+
+/* ================= VR arms (real gorilla-style movement) ================= */
+const HAND_R = .09;
+const vrHands = [0,1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  const ctrl = renderer.xr.getController(i);
+  rig.add(grip, ctrl);
+  const model = handModel(0x7b5cc4);
+  model.visible = false;
+  scene.add(model);
+  const h = { grip, ctrl, model, source:null, planted:false, squeeze:false, anchor:V(), normal:V(), last:V(), pos:V(), ready:false, held:0 };
+  ctrl.addEventListener('connected', e => {
+    h.source = e.data;
+    model.scale.x = e.data.handedness === 'right' ? -1 : 1;
+  });
+  ctrl.addEventListener('disconnected', () => { h.source = null; h.ready = false; h.planted = false; });
+  ctrl.addEventListener('squeezestart', () => h.squeeze = true);
+  ctrl.addEventListener('squeezeend', () => h.squeeze = false);
+  ctrl.addEventListener('selectstart', () => {
+    if (S.mode === 'over') { start(); return; }
+    if (S.mode === 'play' && !vrHands.some(o => o.planted) && P.air > 0) {   // Sky Slap
+      P.air--;
+      const f = camera.getWorldDirection(V()).setY(0).normalize();
+      P.vel.set(f.x*4.5, 5.8, f.z*4.5);
+      sfx.slap();
+    }
+  });
+  return h;
+});
+let history = [], snapReady = true;
+
+function vrHandTarget(h) {
+  const scale = CONFIG.vrArmScale * (1 + .2*lv('arms'));
+  return h.grip.position.clone().sub(camera.position).multiplyScalar(scale).add(camera.position)
+    .applyQuaternion(rig.quaternion).add(rig.position);
+}
+
+// where does a hand moving from a to b touch a block?
+function handContact(a, b) {
+  const move = V().copy(b).sub(a), len = move.length();
+  let best = null;
+  for (const box of boxes) {
+    const g = { min:box.min.clone().subScalar(HAND_R), max:box.max.clone().addScalar(HAND_R) };
+    if (!inside(b, g) && len < 1e-5) continue;
+    if (inside(a, g)) {                    // already touching: use the closest face
+      if (!inside(b, g)) continue;
+      let depth = 1e9, axis = 'y', sign = 1;
+      for (const ax of ['x','y','z']) {
+        if (b[ax]-g.min[ax] < depth) { depth = b[ax]-g.min[ax]; axis = ax; sign = -1; }
+        if (g.max[ax]-b[ax] < depth) { depth = g.max[ax]-b[ax]; axis = ax; sign = 1; }
+      }
+      const point = b.clone(); point[axis] = sign > 0 ? g.max[axis] : g.min[axis];
+      const normal = V(); normal[axis] = sign;
+      return { point, normal };
+    }
+    let t0 = 0, t1 = 1, axis = null, sign = 0, miss = false;
+    for (const ax of ['x','y','z']) {
+      if (Math.abs(move[ax]) < 1e-8) { if (a[ax] < g.min[ax] || a[ax] > g.max[ax]) { miss = true; break; } continue; }
+      let near = (g.min[ax]-a[ax])/move[ax], far = (g.max[ax]-a[ax])/move[ax], s = -1;
+      if (near > far) { [near,far] = [far,near]; s = 1; }
+      if (near > t0) { t0 = near; axis = ax; sign = s; }
+      if (far < t1) t1 = far;
+      if (t0 > t1) { miss = true; break; }
+    }
+    if (miss || !axis) continue;
+    if (!best || t0 < best.t) {
+      const normal = V(); normal[axis] = sign;
+      best = { t:t0, point:a.clone().addScaledVector(move, t0), normal };
+    }
+  }
+  return best;
+}
+
+function placeRig() {
+  rig.position.set(P.pos.x, P.pos.y - CONFIG.vrFloorLift, P.pos.z);
+  rig.updateMatrixWorld(true);
+}
+
+function updateVR(dt) {
+  renderer.xr.updateCamera(camera);
+  rig.rotation.set(0, P.yaw, 0);
+
+  // snap turn on the right stick
+  for (const h of vrHands) {
+    if (h.source?.handedness !== 'right' || !h.source.gamepad) continue;
+    const x = h.source.gamepad.axes[2] || 0;
+    if (snapReady && Math.abs(x) > .7) {
+      const angle = -Math.sign(x)*Math.PI/6;
+      const head = V(camera.position.x, 0, camera.position.z);
+      const before = head.clone().applyAxisAngle(UP, P.yaw);
+      P.yaw += angle;
+      P.pos.add(before.sub(head.applyAxisAngle(UP, P.yaw)));
+      rig.rotation.set(0, P.yaw, 0);
+      snapReady = false;
+      vrHands.forEach(o => { o.planted = false; o.ready = false; });
+    } else if (Math.abs(x) < .3) snapReady = true;
+  }
+
+  bodyOffset.copy(camera.position).setY(0).applyQuaternion(rig.quaternion);
+  placeRig();
+
+  const active = vrHands.filter(h => h.source);
+  const move = V();
+  let n = 0;
+  for (const h of active) {
+    const target = vrHandTarget(h);
+    if (!h.ready) { h.last.copy(target); h.ready = true; }
+    if (h.planted) {
+      const d = target.clone().sub(h.anchor);
+      h.held += dt;
+      const slipping = h.squeeze && h.normal.y < .5 && h.held > stat.grip()*2;
+      if ((!h.squeeze && d.dot(h.normal) > .015) || d.length() > 1.1 || slipping) {
+        h.planted = false;
+        h.last.copy(h.anchor);
+      } else { move.sub(d); n++; }
+    }
+  }
+
+  const wasPlanted = P.wasPlanted;
+  P.onGround = false;
+  if (n) {
+    move.divideScalar(n);
+    const from = P.pos.clone();
+    moveBody(move);
+    P.vel.copy(P.pos).sub(from).divideScalar(Math.max(dt, 1/144));
+    history.push(P.vel.clone());
+    if (history.length > 6) history.shift();
+    P.air = lv('sky');
+  } else {
+    if (wasPlanted && history.length) {        // fling: keep the speed of your push
+      const v = history.reduce((s,x) => s.add(x), V()).divideScalar(history.length).multiplyScalar(1.15*stat.power());
+      if (v.length() > 1.2) P.vel.copy(v.clampLength(0, 10*stat.power()));
+      history = [];
+    }
+    P.vel.y = Math.max(-25, P.vel.y - stat.gravity()*dt);
+    moveBody(V().copy(P.vel).multiplyScalar(dt));
+    if (P.onGround) { const k = Math.exp(-5*dt); P.vel.x *= k; P.vel.z *= k; P.air = lv('sky'); }
+  }
+  P.wasPlanted = n > 0;
+  placeRig();
+
+  // find new touches
+  for (const h of active) {
+    let target = vrHandTarget(h);
+    if (!h.planted) {
+      const c = handContact(h.last, target);
+      if (c) {
+        h.planted = true; h.held = 0;
+        h.anchor.copy(c.point); h.normal.copy(c.normal);
+        moveBody(c.point.clone().sub(target));   // push your body off the surface
+        placeRig();
+        target = vrHandTarget(h);
+        P.wasPlanted = true;
+        const speed = target.distanceTo(h.last)/Math.max(dt,.001);
+        if (speed > 1) { sfx.slap(); h.source.gamepad?.hapticActuators?.[0]?.pulse(.6, 40); }
+      }
+      for (const e of enemies) if (target.distanceTo(e.pos) < .65) stunEnemy(e);
+    }
+    h.pos.copy(h.planted ? h.anchor : target);
+    h.last.copy(h.pos);
+  }
+  vrHands.forEach(h => {
+    h.model.visible = !!h.source;
+    h.model.position.copy(h.pos);
+    h.grip.getWorldQuaternion(h.model.quaternion);
+  });
+  viewArms.forEach(a => a.visible = false);
+  camera.updateMatrixWorld(true);
+}
+
+/* ================= altars ================= */
+let openAltar = null, orbs = [], orbAltar = null, orbDelay = 0;
+
+function canTake(u) { return (S.up[u.id]||0) < u.max; }
+function give(u) {
+  S.up[u.id] = lv(u.id)+1;
+  if (u.id === 'heart') S.hearts = Math.min(stat.maxHearts(), S.hearts+1);
+  if (u.id === 'sense') shards.forEach(s => senseShard(s.mesh));
+  if (u.id === 'shell') S.shell = true;
+  if (u.id === 'vine') S.vine = true;
+  if (u.id === 'sky') P.air = lv('sky');
+}
+function curse(c) {
+  S.curse[c.id] = cv(c.id)+1;
+  S.hearts = Math.min(S.hearts, stat.maxHearts());
+  scene.fog.density = stat.fog();
+  if (c.id === 'company') { const p = plats[plats.length-1]; addEnemy('grinner', V(p.x, p.top+3, p.z)); }
+}
+const spareOption = () => ({ title:'Shard Pouch', desc:'+3 spare shards', cost:0, apply: () => S.spare += 3 });
+const giftOption = (u, cost=0) => ({ title:u.name, desc:u.desc, cost, apply: () => give(u) });
+
+function makeOptions(type) {
+  const ups = UPGRADES.filter(canTake);
+  const bad = CURSES.filter(c => cv(c.id) < c.max);
+  if (type === 'gift') {
+    const o = pickSome(ups,3).map(u => giftOption(u));
+    return o.length ? o : [spareOption()];
+  }
+  if (type === 'pact') {
+    const pool = pickSome(ups,4), cs = pickSome(bad,2), o = [];
+    for (let i=0; i<2; i++) {
+      const a = pool[i*2], b = pool[i*2+1], c = cs[i];
+      if (a && c) o.push({ title: b ? `${a.name} + ${b.name}` : a.name, desc:`Price: ${c.name}, ${c.desc}`, cost:0,
+        apply: () => { give(a); if (b) give(b); curse(c); } });
+    }
+    return o.length ? o : [spareOption()];
+  }
+  if (type === 'shop') {
+    return [
+      { title:'Mend', desc:'Heal 1 heart', cost:2, apply: () => S.hearts = Math.min(stat.maxHearts(), S.hearts+1) },
+      ...pickSome(ups,2).map(u => giftOption(u,3)),
+    ];
+  }
+  return [{ title:'Touch the altar', desc:'Usually a gift. Sometimes a curse.', cost:0, apply: () => {
+    const good = UPGRADES.filter(canTake), evil = CURSES.filter(c => cv(c.id) < c.max);
+    if (good.length && (Math.random() < .65 || !evil.length)) { const u = pickSome(good,1)[0]; give(u); return `The altar gives: ${u.name}`; }
+    if (evil.length) { const c = pickSome(evil,1)[0]; curse(c); S.spare += 3; return `Cursed: ${c.name}, ${c.desc}. (+3 spare shards)`; }
+    S.spare += 3; return '+3 spare shards';
+  } }];
+}
+
+function choose(altar, i) {
+  const o = altar.options[i];
+  if (!o || o.sold || altar.done) return false;
+  if (o.cost > S.spare) { say(`You need ${o.cost} spare shards`, 1.5); sfx.whiff(); return false; }
+  S.spare -= o.cost;
+  const result = o.apply();
+  o.sold = true;
+  sfx.altar();
+  say(typeof result === 'string' ? result : `${o.title}!`, 3);
+  if (altar.type !== 'shop') {
+    altar.done = true;
+    altar.gem.material.color.set(0x444055);
+    altar.label.visible = false;
+  }
+  S.grace = Math.max(S.grace, 1.2);
+  return true;
+}
+
+function showPanel(altar) {
+  openAltar = altar;
+  altar.options ||= makeOptions(altar.type);
+  S.mode = 'altar';
+  hands.forEach(h => h.gripping = false);
+  const info = ALTARS[altar.type], el = $('panel');
+  el.innerHTML = `<h2>${info.name}</h2><p>${info.text} Spare shards: ${S.spare}</p>`;
+  altar.options.forEach((o,i) => {
+    const b = document.createElement('button');
+    b.className = 'choice';
+    b.disabled = !!o.sold;
+    b.innerHTML = `<b>${i+1}. ${o.title}${o.cost ? ` (${o.cost} shards)` : ''}</b><span>${o.desc}</span>`;
+    b.onclick = () => pickFromPanel(i);
+    el.appendChild(b);
+  });
+  const leave = document.createElement('button');
+  leave.textContent = 'Walk away (E)';
+  leave.onclick = () => { closePanel(); lockPointer(); };
+  el.appendChild(leave);
+  el.classList.remove('hidden');
+  document.exitPointerLock?.();
+  sfx.altar();
+}
+function pickFromPanel(i) {
+  if (!openAltar || !choose(openAltar, i)) return;
+  closePanel();
+  lockPointer();
+}
+function closePanel() {
+  if (S.mode === 'altar') S.mode = 'play';
+  openAltar = null;
+  $('panel').classList.add('hidden');
+}
+
+const nearAltar = () => altars.find(a => !a.done && Math.hypot(a.pos.x-P.pos.x-bodyOffset.x, a.pos.z-P.pos.z-bodyOffset.z) < 2.1 && Math.abs(a.pos.y-P.pos.y) < 1.6);
+function useAltar() {
+  if (S.mode === 'altar') { closePanel(); lockPointer(); return; }
+  const a = S.mode === 'play' && nearAltar();
+  if (a) showPanel(a);
+}
+
+// VR: the choices float in front of you as orbs. Touch one.
+function vrClearOrbs() {
+  orbs.forEach(o => { scene.remove(o.group); disposeTree(o.group); });
+  orbs = []; orbAltar = null;
+}
+function vrUpdateOrbs(dt) {
+  const a = nearAltar();
+  if (a !== orbAltar) {
+    vrClearOrbs();
+    if (!a) return;
+    orbAltar = a; orbDelay = .8;
+    a.options ||= makeOptions(a.type);
+    const head = camera.getWorldPosition(V());
+    const to = V(a.pos.x-head.x, 0, a.pos.z-head.z).normalize();
+    const side = V(-to.z, 0, to.x);
+    a.options.forEach((o,i) => {
+      if (o.sold) return;
+      const g = new THREE.Group();
+      g.position.set(a.pos.x, a.pos.y+1.05, a.pos.z).addScaledVector(to, -.65)
+        .addScaledVector(side, (i - (a.options.length-1)/2)*.6);
+      part(new THREE.SphereGeometry(.13,16,12), glow(ALTARS[a.type].color), 0,0,0, g);
+      const l = labelSprite(o.title + (o.cost ? ` (${o.cost})` : ''), o.desc, .56);
+      l.position.y = .3;
+      g.add(l);
+      scene.add(g);
+      orbs.push({ group:g, i });
+    });
+  }
+  orbDelay -= dt;
+  if (!orbAltar || orbDelay > 0) return;
+  for (const o of orbs) {
+    if (vrHands.some(h => h.source && h.pos.distanceTo(o.group.position) < .22)) {
+      if (choose(orbAltar, o.i)) vrClearOrbs();
+      else orbDelay = 1;
+      if (!orbs.length) orbAltar = a;   // don't reopen until you step away
+      return;
+    }
+  }
+}
+
+/* ================= damage, falling, gate ================= */
+function hurt(from) {
+  if (S.invuln > 0 || S.mode !== 'play') return;
+  S.invuln = 2;
+  if (S.shell) { S.shell = false; say('Your shell cracked!', 2); sfx.stun(); return; }
+  S.hearts--;
+  sfx.hurt();
+  flash();
+  hands.forEach(h => h.gripping = false);
+  vrHands.forEach(h => h.planted = false);
+  const away = V(P.pos.x-from.x, 0, P.pos.z-from.z).normalize();
+  P.vel.set(away.x*4, 4, away.z*4);
+  if (S.hearts <= 0) gameOver();
+}
+function flash() {
+  $('flash').style.opacity = .55;
+  setTimeout(() => $('flash').style.opacity = 0, 130);
+}
+
+function checkWorld(dt, chest) {
+  if (P.onGround) {
+    const x = P.pos.x + bodyOffset.x, z = P.pos.z + bodyOffset.z;
+    const p = plats.find(p => Math.abs(p.x-x) < p.w/2 && Math.abs(p.z-z) < p.d/2 && Math.abs(p.top-P.pos.y) < .1);
+    if (p) {
+      // respawn a little way in from the edge
+      P.safe.set(THREE.MathUtils.clamp(x, p.x-p.w/2+1, p.x+p.w/2-1), p.top+.05, THREE.MathUtils.clamp(z, p.z-p.d/2+1, p.z+p.d/2-1));
+    }
+  }
+  if (P.pos.y < minY - 14) {
+    if (S.vine) { S.vine = false; say('The vine caught you', 2); }
+    else { S.hearts--; sfx.hurt(); flash(); say('You fell into the void', 2); }
+    P.pos.copy(P.safe).sub(bodyOffset);
+    P.pos.y = P.safe.y + .1;
+    if (bodyHit()) P.pos.y += 4;
+    P.vel.set(0,0,0);
+    history = [];
+    vrHands.forEach(h => { h.planted = false; h.ready = false; });
+    S.invuln = 2; S.grace = 2;
+    if (S.hearts <= 0) return gameOver();
+  }
+
+  for (let i=shards.length-1; i>=0; i--) {
+    const s = shards[i];
+    const d = s.mesh.position.distanceTo(chest);
+    s.mesh.rotation.y += dt*2.5;
+    if (d < stat.magnet() && d > .1) {
+      s.mesh.position.addScaledVector(V().copy(chest).sub(s.mesh.position).normalize(), 7*dt);
+    } else s.mesh.position.y = s.base + Math.sin(S.time*2.5 + i)*.1;
+    if (s.mesh.position.distanceTo(chest) < .9 || vrHands.some(h => h.source && h.pos.distanceTo(s.mesh.position) < .4)) {
+      level.remove(s.mesh);
+      disposeTree(s.mesh);
+      shards.splice(i,1);
+      S.shards++;
+      if (S.shards > S.need) S.spare++;
+      sfx.shard();
+      if (S.shards === S.need) { openGate(); }
+    }
+  }
+
+  portal.group.rotation.y += dt*(portal.open ? 1.6 : .3);
+  altars.forEach(a => { a.gem.rotation.y += dt*1.5; a.gem.position.y = 1.35 + Math.sin(S.time*2)*.08; });
+  if (portal.open && portal.group.position.distanceTo(chest) < 1.35) nextFloor();
+}
+
+function openGate() {
+  portal.open = true;
+  portal.ring.material.color.set(0x8affc1);
+  portal.beam.material.color.set(0x8affc1);
+  portal.disc.material.opacity = .55;
+  sfx.gate();
+  say('The gate is open! Follow the green beam. Extra shards can be traded.', 4);
+}
+
+function nextFloor() {
+  S.floor++;
+  S.hearts = Math.min(stat.maxHearts(), S.hearts+1);
+  sfx.gate();
+  buildFloor();
+}
+
+function gameOver() {
+  S.mode = 'over';
+  S.hearts = 0;
+  const best = Math.max(+store('voidswing-best') || 0, S.floor);
+  store('voidswing-best', best);
+  document.exitPointerLock?.();
+  if (renderer.xr.isPresenting) { say('You were caught. Pull a trigger to try again.', 999); return; }
+  const el = $('panel');
+  el.innerHTML = `<h2>You were caught</h2><p>You reached floor ${S.floor}. Best: floor ${best}.</p>`;
+  const b = document.createElement('button');
+  b.textContent = 'Try again';
+  b.onclick = () => { start(); lockPointer(); };
+  el.appendChild(b);
+  el.classList.remove('hidden');
+}
+
+function start() {
+  Object.assign(S, { mode:'play', floor:1, up:{}, curse:{}, spare:0, time:0 });
+  S.hearts = stat.maxHearts();
+  lastSlap = -9; lastSide = null;
+  $('title').classList.add('hidden');
+  $('panel').classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  if (isTouch) $('touch').classList.remove('hidden');
+  buildFloor();
+}
+
+/* ================= HUD ================= */
+let message = '', messageLeft = 0, hudKey = '';
+function say(text, secs=2) { message = text; messageLeft = secs; }
+
+const vrHud = (() => {
+  const c = document.createElement('canvas');
+  c.width = 768; c.height = 220;
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(.6, .6*220/768), new THREE.MeshBasicMaterial({ map:t, transparent:true, depthTest:false, fog:false }));
+  m.position.set(0, -.27, -.8);
+  m.rotation.x = -.3;
+  m.renderOrder = 30;
+  m.visible = false;
+  camera.add(m);
+  return { c, t, m };
+})();
+
+function updateHud(dt) {
+  messageLeft -= dt;
+  const msg = messageLeft > 0 ? message : '';
+  const near = S.mode === 'play' && nearAltar();
+  const prompt = near && !renderer.xr.isPresenting ? `${isTouch ? 'Tap Use' : 'Press E'}: ${ALTARS[near.type].name}` : '';
+  const hearts = '\u2665'.repeat(Math.max(0,S.hearts)) + '\u2661'.repeat(Math.max(0, stat.maxHearts()-S.hearts)) + (S.shell ? ' \u25CF' : '');
+  const info = `Floor ${S.floor}<br>Shards ${S.shards}/${S.need}${portal?.open ? ' (gate open)' : ''}<br>Spare ${S.spare}`;
+  const build = UPGRADES.filter(u => lv(u.id)).map(u => `<div style="color:#8dffd0">${u.name}${lv(u.id)>1 ? ' x'+lv(u.id) : ''}</div>`).join('') +
+    CURSES.filter(c => cv(c.id)).map(c => `<div style="color:#ff8095">${c.name}${cv(c.id)>1 ? ' x'+cv(c.id) : ''}</div>`).join('');
+  const key = [msg, prompt, hearts, info, build].join('|');
+  if (key === hudKey) return;
+  hudKey = key;
+  $('hearts').textContent = hearts;
+  $('info').innerHTML = info;
+  $('build').innerHTML = build;
+  $('msg').textContent = msg;
+  $('prompt').textContent = prompt;
+  const x = vrHud.c.getContext('2d');
+  x.clearRect(0,0,768,220);
+  x.textAlign = 'center';
+  x.fillStyle = '#0c071899'; x.fillRect(0,0,768,220);
+  x.font = 'bold 52px sans-serif'; x.fillStyle = '#ff5d7a'; x.fillText(hearts, 384, 58);
+  x.font = '36px sans-serif'; x.fillStyle = '#fff'; x.fillText(`Floor ${S.floor}   Shards ${S.shards}/${S.need}   Spare ${S.spare}`, 384, 115, 740);
+  x.font = '30px sans-serif'; x.fillStyle = '#ffe08a'; x.fillText(msg, 384, 180, 750);
+  vrHud.t.needsUpdate = true;
+}
+
+/* ================= input ================= */
+const canvas = renderer.domElement;
+let locked = false;
+function lockPointer() {
+  if (isTouch || renderer.xr.isPresenting) return;
+  try { canvas.requestPointerLock()?.catch?.(() => {}); } catch {}
+}
+function look(dx, dy, k) {
+  P.yaw -= dx*k;
+  P.pitch = THREE.MathUtils.clamp(P.pitch - dy*k, -1.45, 1.45);
+}
+document.addEventListener('pointerlockchange', () => {
+  const now = document.pointerLockElement === canvas;
+  if (locked && !now && S.mode === 'play') {
+    S.mode = 'paused';
+    const el = $('panel');
+    el.innerHTML = '<h2>Paused</h2>';
+    const b = document.createElement('button');
+    b.textContent = 'Resume';
+    b.onclick = () => { S.mode = 'play'; el.classList.add('hidden'); lockPointer(); };
+    el.appendChild(b);
+    el.classList.remove('hidden');
+  }
+  locked = now;
+});
+canvas.addEventListener('mousedown', e => {
+  if (isTouch || S.mode !== 'play') return;
+  if (!locked) lockPointer();
+  if (e.button === 0) pressHand(0);
+  if (e.button === 2) pressHand(1);
+});
+addEventListener('mouseup', e => { if (e.button === 0) releaseHand(0); if (e.button === 2) releaseHand(1); });
+addEventListener('mousemove', e => {
+  if (S.mode !== 'play') return;
+  if (locked || (!isTouch && e.buttons)) look(e.movementX, e.movementY, .0023);
+});
+addEventListener('contextmenu', e => e.preventDefault());
+addEventListener('keydown', e => {
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+  keys[e.code] = true;
+  if (e.repeat) return;
+  if (e.code === 'KeyQ') pressHand(0);
+  if (e.code === 'KeyF') pressHand(1);
+  if (e.code === 'KeyE') useAltar();
+  if (S.mode === 'altar' && /^Digit[1-3]$/.test(e.code)) pickFromPanel(+e.code.slice(5)-1);
+});
+addEventListener('keyup', e => {
+  keys[e.code] = false;
+  if (e.code === 'KeyQ') releaseHand(0);
+  if (e.code === 'KeyF') releaseHand(1);
+});
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+
+// touch
+{
+  let lookId = null, lx = 0, ly = 0, stickId = null;
+  canvas.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && lookId === null) { lookId = e.pointerId; lx = e.clientX; ly = e.clientY; } });
+  addEventListener('pointermove', e => {
+    if (e.pointerId === lookId) { look(e.clientX-lx, e.clientY-ly, .006); lx = e.clientX; ly = e.clientY; }
+    if (e.pointerId === stickId) moveStick(e);
+  });
+  const end = e => {
+    if (e.pointerId === lookId) lookId = null;
+    if (e.pointerId === stickId) { stickId = null; joy = { x:0, y:0 }; $('knob').style.transform = ''; }
+  };
+  addEventListener('pointerup', end);
+  addEventListener('pointercancel', end);
+  function moveStick(e) {
+    const r = $('stick').getBoundingClientRect();
+    let x = (e.clientX - r.left - r.width/2)/(r.width/2), y = (e.clientY - r.top - r.height/2)/(r.height/2);
+    const l = Math.max(1, Math.hypot(x,y));
+    joy = { x:x/l, y:y/l };
+    $('knob').style.transform = `translate(${joy.x*34}px, ${joy.y*34}px)`;
+  }
+  $('stick').addEventListener('pointerdown', e => { stickId = e.pointerId; moveStick(e); });
+  [['tl',0],['tr',1]].forEach(([id,i]) => {
+    const el = $(id);
+    el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); pressHand(i); });
+    el.addEventListener('pointerup', () => releaseHand(i));
+    el.addEventListener('pointercancel', () => releaseHand(i));
+  });
+  $('tu').addEventListener('pointerdown', useAltar);
+}
+
+/* ================= menus ================= */
+$('howto').innerHTML = isTouch
+  ? '<b>L hand / R hand</b> push off the floor (take turns to go faster). Aim the dot at a wall and hold to grab it. Drag to look, stick to steer.'
+  : '<b>Left and right click</b> (or Q and F) push off the floor; take turns to go faster. Aim the dot at a wall and hold to grab, then <b>W</b> to climb. Let go to fling yourself where you look. <b>WASD</b> steer, <b>E</b> altar, click a monster to stun it.';
+const best = store('voidswing-best');
+if (best) $('best').textContent = `Deepest floor: ${best}`;
+$('play').onclick = () => { initAudio(); start(); lockPointer(); };
+
+navigator.xr?.isSessionSupported('immersive-vr').then(ok => { if (ok) $('vrbtn').classList.remove('hidden'); }).catch(() => {});
+$('vrbtn').onclick = async () => {
+  initAudio();
+  try {
+    const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures:['local-floor'] });
+    renderer.xr.setReferenceSpaceType('local-floor');
+    session.addEventListener('end', () => {
+      vrClearOrbs();
+      vrHud.m.visible = false;
+      vrHands.forEach(h => h.model.visible = false);
+      camera.fov = 78; camera.zoom = 1; camera.updateProjectionMatrix();
+      S.mode = 'title';
+      $('title').classList.remove('hidden');
+      $('panel').classList.add('hidden');
+      $('hud').classList.add('hidden');
+      $('touch').classList.add('hidden');
+    });
+    await renderer.xr.setSession(session);
+    start();
+    vrHud.m.visible = true;
+    say('Push the ground with your hands to move. Right stick turns.', 6);
+  } catch (err) {
+    $('best').textContent = 'VR could not start: ' + err.message;
+  }
+};
+
+buildFloor();   // something to look at behind the title screen
+
+/* ================= main loop ================= */
+let prev = performance.now(), beat = 0;
+function step(dt) {
+  if (S.mode === 'play') {
+    S.time += dt;
+    S.invuln -= dt;
+    S.grace -= dt;
+    const vr = renderer.xr.isPresenting;
+    if (vr) updateVR(dt); else updateDesktop(dt);
+
+    const eye = camera.getWorldPosition(V());
+    const dir = camera.getWorldDirection(V());
+    const chest = V(P.pos.x + bodyOffset.x, P.pos.y + .75, P.pos.z + bodyOffset.z);
+    checkWorld(dt, chest);
+    if (S.mode === 'play') {
+      chest.set(P.pos.x + bodyOffset.x, P.pos.y + .75, P.pos.z + bodyOffset.z);
+      const nearest = updateEnemies(dt, eye, dir, chest);
+      beat -= dt;
+      if (nearest < 12 && beat <= 0 && S.grace <= 0) {   // heartbeat speeds up as they close in
+        tone(62,.12,'sine',.45,40); tone(55,.14,'sine',.35,38,.17);
+        beat = .35 + nearest*.075;
+      }
+    }
+    if (vr) vrUpdateOrbs(dt);
+    stars.position.copy(P.pos);
+  } else if (S.mode === 'title') {
+    camera.position.set(0, 3, 9);
+    camera.rotation.set(-.18, Math.sin(performance.now()/6000)*.5, 0);
+  } else if (renderer.xr.isPresenting) {
+    renderer.xr.updateCamera(camera);
+  }
+  updateHud(dt);
+}
+renderer.setAnimationLoop(now => {
+  const dt = Math.min(.04, Math.max(0, (now - prev)/1000));
+  prev = now;
+  step(dt);
+  renderer.render(scene, camera);
+});
+
+// add ?debug to the address to poke the game from the browser console
+if (DEBUG) window.game = {
+  S, P, CONFIG, start, step, buildFloor, nextFloor, pressHand, releaseHand, give, curse, UPGRADES, CURSES, raycast, hands, vrHands, camera, renderer, rig,
+  get boxes() { return boxes; }, get plats() { return plats; }, get shards() { return shards; },
+  get altars() { return altars; }, get enemies() { return enemies; }, get portal() { return portal; }, get orbs() { return orbs; },
+};
+</script>
+</body>
+</html>
